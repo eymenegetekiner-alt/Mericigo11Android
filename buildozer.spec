@@ -16,6 +16,7 @@ presplash.color = #000000
 android.permissions =
 android.api = 33
 android.minapi = 24
+android.build_tools_version = 34.0.0
 android.archs = arm64-v8a, armeabi-v7a
 android.accept_sdk_license = True
 p4a.bootstrap = sdl2
