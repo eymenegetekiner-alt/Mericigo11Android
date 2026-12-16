@@ -4,6 +4,8 @@ name: Android APK
 on:
   push:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   apk:
     runs-on: ubuntu-22.04
@@ -32,12 +34,28 @@ jobs:
           ln -sf "$SDK/cmdline-tools/latest/bin/sdkmanager" "$SDK/tools/bin/sdkmanager"
           ls "$SDK/build-tools"
           echo "SDK=$SDK" >> "$GITHUB_ENV"
+      - name: Same signing key every time (updates install over the old app)
+        run: |
+          mkdir -p ~/.android
+          cp android/debug.keystore ~/.android/debug.keystore
       - name: Build APK
         run: |
+          sed -i "s/^version = .*/version = 1.0.${{ github.run_number }}/" buildozer.spec
           sed -i "s|^\[buildozer\]|android.sdk_path = $SDK\nandroid.skip_update = True\n\n[buildozer]|" buildozer.spec
           grep -n "sdk_path\|skip_update" buildozer.spec
           yes | buildozer android debug
+      - name: Rename APK
+        run: cp bin/*.apk Mericigo11.apk
       - uses: actions/upload-artifact@v4
         with:
           name: Mericigo11-apk
-          path: bin/*.apk
+          path: Mericigo11.apk
+      # Releases page: direct .apk download, no zip, no sign-in.
+      # Always-newest link: https://github.com/<owner>/<repo>/releases/latest/download/Mericigo11.apk
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Mericigo 11 v1.0.${{ github.run_number }}
+          body: ${{ github.event.head_commit.message }}
+          files: Mericigo11.apk
+          make_latest: "true"
