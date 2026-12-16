@@ -194,6 +194,8 @@ class Shell:
         self.lang_after_reset = lang.current()
         storage.wipe()
         storage.remove_legacy()
+        from system import realweb
+        realweb.wipe_all()            # downloaded files + browser profile
         self.data, self.data_status = storage.default_data(), "new"
         self.bsod_plan = None
         self.sys_crash_t = 0.0
@@ -208,6 +210,8 @@ class Shell:
             return
         self.lang_after_reset = lang.current()
         storage.wipe()          # remove a leftover data.dll.tmp too
+        from system import realweb
+        realweb.wipe_all()
         self.data, self.data_status = storage.default_data(), "new"
         self.bsod_plan = None
         lang.OVERRIDES.clear()
@@ -356,8 +360,85 @@ class Shell:
         self.desktop.close_menus()
         return self.desktop.wm.open(app)
 
+    # ------------------------------------------------------------ real files
+    def add_real_file(self, folder, stored, name):
+        from system import realweb
+        size = 0
+        try:
+            size = os.path.getsize(os.path.join(realweb.files_dir(), stored))
+        except OSError:
+            pass
+        entry = storage.add_file(self.data, folder, {"name": name, "type": "real", "file": stored, "size": size})
+        self.save()
+        return entry
+
+    def web_downloads(self):
+        """Files downloaded on real web pages land in Mericigo's Downloads folder."""
+        from system import realweb
+        if realweb.ENGINE is None:
+            return
+        for kind, guid, name in realweb.ENGINE.poll():
+            if kind == "dl_begin":
+                self.notify(T("web_dl_begin"), name, "browser")
+            elif kind == "dl_canceled":
+                self.notify(T("web_dl_fail"), name, "browser")
+            elif kind == "dl_completed" and self.data_status == "ok":
+                src = os.path.join(realweb.files_dir(), ".incoming", guid)
+                if not os.path.exists(src):
+                    continue
+                try:
+                    stored = realweb.store_file(src, name)
+                except OSError:
+                    continue
+                entry = self.add_real_file("Downloads", stored, name)
+                from system import ownerpack
+                ownerpack.stat(self, "downloads")
+                self.notify(T("dl_done_title"), T("web_dl_done", name=entry["name"]), "browser",
+                            action=lambda: self.open_app("explorer", folder="Downloads"))
+
+    def import_dropped(self, path):
+        """PC: a real file dropped onto the Mericigo window is copied to the Desktop."""
+        from system import realweb
+        if not self.desktop or self.data_status != "ok" or not os.path.isfile(path):
+            if os.path.isdir(path) and self.desktop:
+                self.notify(T("drop_title"), T("drop_folder"), "explorer")
+            return
+        try:
+            if os.path.getsize(path) > 2 * 1024 ** 3:
+                self.notify(T("drop_title"), T("drop_big"), "explorer")
+                return
+            name = os.path.basename(path)
+            stored = realweb.store_file(path, name, move=False)
+        except OSError:
+            return
+        entry = self.add_real_file("Desktop", stored, name)
+        self.notify(T("drop_title"), T("drop_done", name=entry["name"]), "explorer")
+
+    def open_real(self, folder, f):
+        from system import realweb
+        ext = realweb.ext_of(f["name"])
+        path = realweb.real_path(f)
+        if not os.path.exists(path):
+            self.notify(T("real_missing_title"), f["name"], "explorer")
+            return None
+        if ext in realweb.BLOCKED_EXT:
+            self.notify(T("real_blocked_title"), T("real_blocked", name=f["name"]), "antivirus")
+            return None
+        if ext in realweb.IMAGE_EXT:
+            return self.open_app("photos", path=path, name=f["name"])
+        if ext in realweb.AUDIO_EXT:
+            return self.open_app("music", real=path, name=f["name"])
+        # video, pdf, html and others: the real browser opens them
+        if realweb.available():
+            from pathlib import Path
+            return self.open_app("browser", url="file:///" + Path(path).as_posix().lstrip("/"))
+        self.notify(T("no_app_title"), T("real_noapp", name=f["name"]), "explorer")
+        return None
+
     def open_file(self, folder, f):
         ftype = f.get("type")
+        if ftype == "real":
+            return self.open_real(folder, f)
         if ftype == "exe":
             aid = str(f.get("app"))
             if aid.startswith("v:") and self.av.smartscreen:
@@ -576,6 +657,9 @@ class Shell:
             if ev.type == pygame.QUIT:
                 self.running = False
                 continue
+            if ev.type == getattr(pygame, "DROPFILE", -1):
+                self.import_dropped(ev.file)      # a real file dragged onto the window
+                continue
             if ev.type == pygame.KEYDOWN:
                 # F11 or Alt+Enter toggle fullscreen. Escape is left to the apps.
                 mods = getattr(ev, "mod", 0) or pygame.key.get_mods()
@@ -586,6 +670,7 @@ class Shell:
         if android.ANDROID:
             self.touch.after_events()
         self.downloads.update(dt)
+        self.web_downloads()
         if self.sys_crash_t > 0:
             self.sys_crash_t -= dt
             if self.sys_crash_t <= 0:
@@ -619,6 +704,11 @@ class Shell:
             self.draw_persist_warning(self.screen)
         if android.ANDROID:
             self.touch.draw(self.screen)
+            try:
+                from system import androidweb
+                androidweb.end_frame()
+            except Exception:
+                pass
 
     def run(self):
         while self.running:
@@ -632,6 +722,8 @@ class Shell:
             self.step(pygame.event.get(), dt)
             pygame.display.flip()
         self.save()
+        from system import realweb
+        realweb.shutdown()            # close the hidden Chrome
         pygame.quit()
 
 

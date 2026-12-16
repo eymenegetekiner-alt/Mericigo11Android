@@ -9,6 +9,7 @@ COLORS = {
     "snake": (60, 160, 60), "minesweeper": (110, 120, 135), "tictactoe": (140, 70, 200),
     "taskmgr": (30, 130, 90), "terminal": (30, 30, 36), "weather": (30, 150, 230),
     "installer": (0, 100, 180), "antivirus": (16, 120, 70), "badges": (200, 150, 20), "breakout": (60, 50, 120),
+    "photos": (0, 150, 170),
 }
 
 _cache = {}
@@ -91,6 +92,10 @@ def _glyph(g, app_id, s, bg):
         for j in range(3):
             for i in range(4):
                 pygame.draw.rect(g, bg, (*P(13.5 + i * 5.7, 21 + j * 5.2), L(3), L(3)))
+    elif app_id == "photos":
+        pygame.draw.rect(g, W_, (*P(9, 12), int(30 * u), int(24 * u)), L(2.5), border_radius=L(3))
+        pygame.draw.circle(g, W_, P(31, 19), L(3))
+        pygame.draw.polygon(g, W_, [P(11, 34), P(20, 22), P(27, 30), P(31, 26), P(37, 34)])
     elif app_id == "music":
         pygame.draw.line(g, W_, P(20, 12), P(20, 32), L(2.5))
         pygame.draw.line(g, W_, P(34, 9), P(34, 29), L(2.5))
@@ -197,8 +202,47 @@ def draw_app(surf, app_id, pos, s=40, anchor="topleft"):
     return r
 
 
+REAL_KIND = {}
+
+
+def real_kind(name):
+    e = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    if e in ("mp3", "mp2", "ogg", "wav", "flac", "oga", "opus", "m4a", "aac"):
+        return "audio", "music"
+    if e in ("png", "jpg", "jpeg", "gif", "bmp", "webp", "tga"):
+        return "image", "photos"
+    if e in ("mp4", "webm", "mkv", "mov", "avi"):
+        return "video", "browser"
+    if e in ("exe", "msi", "bat", "cmd", "com", "scr", "ps1", "vbs", "jar", "apk"):
+        return "program", None
+    return "doc", None
+
+
 def file_icon(f, s):
     ftype = f.get("type")
+    if ftype == "real":
+        kind, app = real_kind(f.get("name", ""))
+        key = ("realfile", kind, s)
+        img = _cache.get(key)
+        if img is None:
+            img = pygame.Surface((s, s), pygame.SRCALPHA)
+            u = s / 48.0
+            pts = [(10 * u, 5 * u), (30 * u, 5 * u), (40 * u, 15 * u), (40 * u, 43 * u), (10 * u, 43 * u)]
+            pygame.draw.polygon(img, (255, 255, 255), pts)
+            pygame.draw.polygon(img, (150, 155, 165), pts, max(1, int(1.5 * u)))
+            pygame.draw.polygon(img, (200, 205, 215), [(30 * u, 5 * u), (30 * u, 15 * u), (40 * u, 15 * u)])
+            if kind == "program":
+                pygame.draw.rect(img, (110, 110, 120), (int(14 * u), int(20 * u), int(22 * u), int(16 * u)), border_radius=int(2 * u))
+                pygame.draw.line(img, (220, 40, 40), (16 * u, 22 * u), (34 * u, 34 * u), max(2, int(3 * u)))
+                pygame.draw.line(img, (220, 40, 40), (34 * u, 22 * u), (16 * u, 34 * u), max(2, int(3 * u)))
+            elif app:
+                small = app_icon(app, int(22 * u))
+                img.blit(small, (int(14 * u), int(17 * u)))
+            else:
+                for k in range(5):
+                    pygame.draw.line(img, (120, 140, 170), (15 * u, (20 + k * 4.5) * u), ((35 if k % 2 == 0 else 29) * u, (20 + k * 4.5) * u), max(1, int(1.3 * u)))
+            _cache[key] = img
+        return img
     key = ("file", ftype, f.get("app"), s)
     img = _cache.get(key)
     if img is None:

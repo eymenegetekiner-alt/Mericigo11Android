@@ -1,4 +1,5 @@
-"""Music player (fake): playlist, play/pause, seek, visualizer. No real audio."""
+"""Music player: the built-in playlist is fake (no audio); a real music file
+(downloaded or dragged into Mericigo: mp3, mp2, ogg, wav ...) really plays."""
 import math
 import random
 import pygame
@@ -33,13 +34,84 @@ class MusicApp(App):
         self.bars = [0.0] * 32
         self.t = 0.0
         self.dragging = None
+        self.real = None          # (path, name) of a real music file
+        self.real_err = False
+        self.real_len = 0.0
+        if kw.get("real"):
+            self.open_real(kw["real"], kw.get("name") or "")
+
+    # ---------------- real music file
+    def open_real(self, path, name):
+        import os
+        self.real = (path, name or os.path.basename(path))
+        self.real_err = False
+        self.pos = 0.0
+        try:
+            if not pygame.mixer.get_init():
+                pygame.mixer.init()
+            pygame.mixer.music.load(path)
+            pygame.mixer.music.set_volume(self.volume)
+            pygame.mixer.music.play()
+            self.playing = True
+            try:
+                self.real_len = pygame.mixer.Sound(path).get_length() if os.path.getsize(path) < 40 * 1024 * 1024 else 0.0
+            except Exception:
+                self.real_len = 0.0
+        except Exception:
+            self.real_err = True
+            self.playing = False
+
+    def reopen(self, real=None, name=None, **kw):
+        if real:
+            self.open_real(real, name)
+
+    def real_toggle(self):
+        if self.real_err:
+            return
+        if self.playing:
+            pygame.mixer.music.pause()
+        else:
+            if pygame.mixer.music.get_busy() or self.pos > 0:
+                pygame.mixer.music.unpause()
+            else:
+                pygame.mixer.music.play()
+        self.playing = not self.playing
+
+    def real_seek(self, f):
+        if self.real_len > 0 and not self.real_err:
+            self.pos = f * self.real_len
+            try:
+                pygame.mixer.music.play(start=self.pos)
+                if not self.playing:
+                    pygame.mixer.music.pause()
+            except Exception:
+                pass
+
+    def leave_real(self):
+        try:
+            pygame.mixer.music.stop()
+        except Exception:
+            pass
+        self.real = None
+        self.playing = False
+        self.pos = 0.0
+
+    def on_close(self):
+        if self.real:
+            self.leave_real()
 
     def get_title(self):
+        if self.real:
+            return f"{self.real[1]} - {T('app_music')}"
         if self.playing:
             return f"{SONGS[self.idx][0]} - {T('app_music')}"
         return T("app_music")
 
     def play(self, i=None):
+        if self.real:
+            if i is None:
+                return self.real_toggle()
+            self.leave_real()
         if i is not None:
             if i != self.idx:
                 self.pos = 0
@@ -57,6 +129,17 @@ class MusicApp(App):
 
     def update(self, dt):
         self.t += dt
+        if self.real:
+            if self.playing:
+                self.pos += dt
+                if not pygame.mixer.music.get_busy():
+                    self.playing = False          # song finished
+                    self.pos = 0.0
+            for i in range(len(self.bars)):
+                target = ((0.35 + 0.65 * abs(math.sin(self.t * (2 + i * 0.37) + i))) * (0.5 + 0.5 * random.random()) * self.volume
+                          if self.playing else 0.04)
+                self.bars[i] += (target - self.bars[i]) * min(1, dt * 12)
+            return
         if self.playing:
             self.pos += dt
             if self.pos >= SONGS[self.idx][2]:
@@ -89,11 +172,18 @@ class MusicApp(App):
                 self.dragging = name
                 f = max(0.0, min(1.0, (pos[0] - r.x) / r.w))
                 if name == "seek":
-                    self.pos = f * SONGS[self.idx][2]
+                    if self.real:
+                        self.real_seek(f)
+                    else:
+                        self.pos = f * SONGS[self.idx][2]
                 else:
                     self.volume = f
+                    if self.real:
+                        pygame.mixer.music.set_volume(f)
 
     def draw(self, s):
+        if self.real:
+            return self.draw_real(s)
         C = ui.C
         w, h = self.w, self.h
         list_w = 300
@@ -156,6 +246,52 @@ class MusicApp(App):
         self.icon_button(s, (cx + 64, cy - 18, 36, 36), "next", self.nxt)
         self.button(s, (20, cy - 15, 90, 30), T("mu_shuffle"), lambda: setattr(self, "shuffle", not self.shuffle),
                     "accent" if self.shuffle else "ghost", size=12)
+        vol = pygame.Rect(w - 150, cy - 3, 120, 6)
+        icons.draw_glyph_line(s, "volume", (vol.x - 32, cy - 12, 24, 24), C["text"])
+        ui.rrect(s, C["border"], vol, 3)
+        ui.rrect(s, C["accent"], (vol.x, vol.y, int(vol.w * self.volume), vol.h), 3)
+        pygame.draw.circle(s, C["accent"], (vol.x + int(vol.w * self.volume), vol.centery), 7)
+        self._sliders = {"seek": seek, "vol": vol}
+
+
+    def draw_real(self, s):
+        """A real music file: big cover, title, play/pause, seek and volume."""
+        C = ui.C
+        w, h = self.w, self.h
+        col = (0, 120, 212)
+        name = self.real[1]
+        self.button(s, (16, 14, 170, 30), T("mu_back_list"), self.leave_real, "ghost", size=12)
+        art = pygame.Rect(40, 64, min(240, h - 200), min(240, h - 200))
+        for k in range(art.h):
+            pygame.draw.line(s, ui.mix(col, (20, 20, 30), k / max(1, art.h) * 0.7), (art.x, art.y + k), (art.right, art.y + k))
+        icons.draw_app(s, "music", art.center, art.w // 2, "center")
+        tx = art.right + 30
+        state = T("mu_cant_play") if self.real_err else (T("mu_now") if self.playing else T("mu_paused"))
+        ui.text(s, state, (tx, art.y + 10), 12, (200, 40, 40) if self.real_err else C["accent"], True)
+        ui.text(s, name, (tx, art.y + 34), 22, bold=True, maxw=w - tx - 20)
+        ui.text(s, T("mu_real_note"), (tx, art.y + 68), 12, C["sub"], maxw=w - tx - 20)
+        vz = pygame.Rect(tx, art.y + 100, w - tx - 30, art.bottom - art.y - 100)
+        bw = max(2, vz.w // len(self.bars) - 2)
+        for i, b in enumerate(self.bars):
+            bh = max(2, int(vz.h * b))
+            pygame.draw.rect(s, ui.mix(col, C["accent"], i / len(self.bars)), (vz.x + i * (bw + 2), vz.bottom - bh, bw, bh), border_radius=2)
+        bar_y = h - 90
+        pygame.draw.rect(s, C["panel"], (0, bar_y, w, 90))
+        pygame.draw.line(s, C["border"], (0, bar_y), (w, bar_y))
+        seek = pygame.Rect(90, bar_y + 18, w - 180, 6)
+        ln = self.real_len
+        p = min(self.pos, ln) if ln else self.pos
+        ui.text(s, f"{int(p) // 60}:{int(p) % 60:02d}", (seek.x - 12, seek.centery), 12, C["sub"], anchor="midright")
+        ui.text(s, f"{int(ln) // 60}:{int(ln) % 60:02d}" if ln else "--:--", (seek.right + 12, seek.centery), 12, C["sub"], anchor="midleft")
+        ui.rrect(s, C["border"], seek, 3)
+        f = (p / ln) if ln else 0
+        ui.rrect(s, C["accent"], (seek.x, seek.y, int(seek.w * f), seek.h), 3)
+        pygame.draw.circle(s, C["accent"], (seek.x + int(seek.w * f), seek.centery), 7)
+        cy = bar_y + 58
+        pr = pygame.Rect(w // 2 - 22, cy - 22, 44, 44)
+        pygame.draw.circle(s, C["accent"], pr.center, 22)
+        icons.draw_glyph_line(s, "pause" if self.playing else "play", pr, C["accent_text"])
+        self.hits.add(pr, self.real_toggle)
         vol = pygame.Rect(w - 150, cy - 3, 120, 6)
         icons.draw_glyph_line(s, "volume", (vol.x - 32, cy - 12, 24, 24), C["text"])
         ui.rrect(s, C["border"], vol, 3)

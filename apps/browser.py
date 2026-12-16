@@ -1,4 +1,6 @@
-"""Fake web browser. It never connects to the real internet: every site is drawn locally."""
+"""Mericigo browser. Its own sites (download.app, free.hack ...) are drawn locally.
+Real web addresses are shown with the computer's real Chrome (system/realweb.py) when
+it is available; otherwise they show the "no connection" page."""
 import math
 import time
 import pygame
@@ -31,6 +33,8 @@ class BrowserApp(App):
         self.content_h = 0
         self.area = pygame.Rect(0, 0, 1, 1)
         self.loading = 0.0
+        self.tab = None           # real Chrome tab (created on first real address)
+        self.web_err = None
         self.navigate(url or HOME)
 
     def reopen(self, url=None, **kw):
@@ -44,6 +48,10 @@ class BrowserApp(App):
 
     def normalize(self, raw):
         u = raw.strip()
+        if u.startswith("web:"):
+            return u
+        if u.lower().startswith("file:///"):
+            return "web:" + u if self.real_ok() else "error:" + u
         low = u.lower()
         for p in ("https://", "http://"):
             if low.startswith(p):
@@ -58,10 +66,37 @@ class BrowserApp(App):
         if low in KNOWN:
             return low
         if low.startswith("search?q="):
+            if self.real_ok():
+                from urllib.parse import quote_plus
+                return "web:https://www.google.com/search?q=" + quote_plus(u.strip()[9:])
             return low
         if "." in low or "://" in low:
+            if self.real_ok() and " " not in u:
+                full = u if "://" in u else "https://" + u
+                return "web:" + full
             return "error:" + low
+        if self.real_ok():
+            from urllib.parse import quote_plus
+            return "web:https://www.google.com/search?q=" + quote_plus(u.strip())
         return "search?q=" + u.strip()
+
+    # ------------------------------------------------------------ real web
+    def real_ok(self):
+        from system import realweb
+        return realweb.available()
+
+    def web_tab(self):
+        """The real Chrome tab of this window (started on first use)."""
+        if self.tab is not None and not self.tab.dead:
+            return self.tab
+        from system import realweb
+        e = realweb.engine()
+        self.tab = e.new_tab(max(200, self.area.w), max(200, self.area.h))
+        self.web_err = None if self.tab else (e.error or "nostart")
+        return self.tab
+
+    def is_web(self):
+        return self.url.startswith("web:")
 
     def navigate(self, raw, push=True):
         url = self.normalize(raw)
@@ -72,9 +107,17 @@ class BrowserApp(App):
         self.addr.set(self.display_url(url))
         self.addr.focus = False
         self.scroll = 0
+        if url.startswith("web:"):
+            self.loading = 0
+            tab = self.web_tab()
+            if tab:
+                tab.navigate(url[4:])
+            return
         self.loading = 0.35
 
     def display_url(self, url):
+        if url.startswith("web:"):
+            return url[4:]
         if url.startswith("error:"):
             return url[6:]
         if url.startswith("search?q="):
@@ -84,20 +127,33 @@ class BrowserApp(App):
         return url
 
     def back(self):
+        if self.is_web() and self.tab and self.tab.can_back:
+            self.tab.back()
+            return
         if self.hidx > 0:
             self.hidx -= 1
             self.navigate(self.history[self.hidx], push=False)
 
     def forward(self):
+        if self.is_web() and self.tab and self.tab.can_fwd:
+            self.tab.forward()
+            return
         if self.hidx < len(self.history) - 1:
             self.hidx += 1
             self.navigate(self.history[self.hidx], push=False)
 
     def reload(self):
+        if self.is_web() and self.tab:
+            self.tab.reload()
+            return
         self.loading = 0.35
 
     def page_title(self):
         u = self.url
+        if u.startswith("web:"):
+            if self.tab and self.tab.title:
+                return self.tab.title
+            return u[4:].split("://", 1)[-1].split("/", 1)[0]
         if u == HOME:
             return T("page_home")
         if u == DL:
@@ -122,6 +178,66 @@ class BrowserApp(App):
         elif inp is self.search and self.search.value.strip():
             self.navigate("search?q=" + self.search.value.strip())
 
+    def dispatch(self, ev):
+        """Real web page: mouse, wheel and keys inside the page go to Chrome."""
+        if self.is_web() and self.tab and not self.tab.dead and not getattr(self.tab, "overlay", False):
+            if ev.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP, pygame.MOUSEMOTION) and \
+                    self.area.collidepoint(ev.pos):
+                x, y = ev.pos[0] - self.area.x, ev.pos[1] - self.area.y
+                if ev.type == pygame.MOUSEMOTION:
+                    self.tab.mouse("mouseMoved", x, y)
+                    return
+                if ev.button in (1, 2, 3):
+                    btn = {1: "left", 2: "middle", 3: "right"}[ev.button]
+                    if ev.type == pygame.MOUSEBUTTONDOWN:
+                        self.addr.focus = False
+                        now = time.time()
+                        double = now - getattr(self, "_last_click", 0) < 0.4
+                        self._last_click = now
+                        self.tab.mouse("mousePressed", x, y, btn, 2 if double else 1)
+                        try:
+                            from system import android
+                            if android.ANDROID and android.CURRENT is not None:
+                                android.CURRENT.auto_open(self)
+                        except ImportError:
+                            pass
+                    else:
+                        self.tab.mouse("mouseReleased", x, y, btn, 1)
+                    return
+            if ev.type == pygame.MOUSEWHEEL and self.area.collidepoint(self.mouse):
+                x, y = self.mouse[0] - self.area.x, self.mouse[1] - self.area.y
+                self.tab.wheel(x, y, -ev.y * 100)
+                return
+            if not self.addr.focus:
+                if ev.type == pygame.TEXTINPUT:
+                    self.tab.text(ev.text)
+                    return
+                if ev.type == pygame.KEYDOWN:
+                    mods = getattr(ev, "mod", 0) or pygame.key.get_mods()
+                    if ev.key == pygame.K_F5:
+                        self.reload()
+                        return
+                    if ev.key == pygame.K_LEFT and mods & pygame.KMOD_ALT:
+                        self.back()
+                        return
+                    if self.tab.key(ev.key, mods):
+                        return
+        super().dispatch(ev)
+
+    @property
+    def focus(self):
+        """For the phone keyboard: typing into the page while this window is in front."""
+        d = getattr(self.shell, "desktop", None)
+        try:
+            return bool(self.is_web() and d and d.wm.focused() is self.window)
+        except Exception:
+            return False
+
+    def on_close(self):
+        if self.tab:
+            self.tab.close()
+            self.tab = None
+
     def on_event(self, ev):
         if ev.type == pygame.MOUSEWHEEL:
             self.scroll = max(0, min(max(0, self.content_h - self.area.h), self.scroll - ev.y * 50))
@@ -137,6 +253,13 @@ class BrowserApp(App):
                 self.scroll = max(0, self.scroll - self.area.h + 60)
 
     def update(self, dt):
+        if self.is_web() and self.tab:
+            # keep the address bar and history in step with the real page
+            real = self.tab.url
+            if real and real != "about:blank" and "web:" + real != self.url:
+                self.history[self.hidx] = "web:" + real
+                if not self.addr.focus:
+                    self.addr.set(real)
         if self.loading > 0:
             self.loading = max(0, self.loading - dt)
 
@@ -188,6 +311,9 @@ class BrowserApp(App):
         if self.loading > 0:
             self.content_h = self.area.h
             ui.spinner(s, self.area.center, 16, C["accent"])
+        elif self.is_web():
+            self.content_h = self.area.h
+            self.draw_web(s)
         else:
             u = self.url
             if u == HOME:
@@ -210,6 +336,50 @@ class BrowserApp(App):
         if self.loading > 0:
             p = 1 - self.loading / 0.35
             pygame.draw.rect(s, C["accent"], (0, self.area.y, int(w * p), 2))
+
+    def draw_web(self, s):
+        tab = self.tab
+        if tab is None or tab.dead:
+            self.page_web_error(s)
+            return
+        if getattr(tab, "overlay", False):
+            # Android: the real WebView is drawn by Android on top of this area
+            s.fill((255, 255, 255), self.area)
+            ui.spinner(s, self.area.center, 16, ui.C["accent"])
+            tab.picture()
+            win = self.window
+            d = getattr(self.shell, "desktop", None)
+            visible = bool(win and d and self.shell.screen_obj is d and not win.minimized
+                           and d.wm.focused() is win and not (d.start_open or d.notif_open or d.power_open or d.ctx)
+                           and not self.shell.viruses.gdi)
+            if visible:
+                cr = win.content_rect()
+                tab.place((cr.x + self.area.x, cr.y + self.area.y, self.area.w, self.area.h), True)
+            return
+        tab.resize(self.area.w, self.area.h)
+        img = tab.picture()
+        if img is not None:
+            if img.get_size() != self.area.size:
+                s.fill((255, 255, 255), self.area)
+            s.blit(img, self.area.topleft)
+        else:
+            ui.spinner(s, self.area.center, 16, ui.C["accent"])
+        if tab.loading:
+            t = (time.time() * 1.5) % 1.0
+            pygame.draw.rect(s, ui.C["accent"], (int(self.area.w * t) - 120, self.area.y, 240, 3))
+
+    def page_web_error(self, s):
+        a = self.area
+        ui.text(s, T("web_err_title"), (a.centerx, a.y + 120), 22, self.fg(), True, "center")
+        key = "web_err_nobrowser" if self.web_err == "nobrowser" else "web_err_nostart"
+        ui.text(s, T(key), (a.centerx, a.y + 160), 14, ui.C["sub"], anchor="center", maxw=a.w - 60)
+        self.cbtn(s, (a.centerx - 70, a.y + 200, 140, 36), T("web_retry"), self.retry_web, "primary")
+
+    def retry_web(self):
+        from system import realweb
+        realweb.ENGINE = None
+        self.tab = None
+        self.navigate(self.url, push=False)
 
     def chit(self, rect, action):
         r = pygame.Rect(rect).clip(self.area)

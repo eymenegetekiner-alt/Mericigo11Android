@@ -227,6 +227,9 @@ def delete_file(d, folder, name):
     lst = files(d, folder)
     for i, f in enumerate(lst):
         if f["name"] == name:
+            if f.get("type") == "real":       # a real downloaded/dropped file: delete it too
+                from system import realweb
+                realweb.delete_real(f)
             del lst[i]
             return True
     return False

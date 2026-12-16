@@ -26,8 +26,9 @@ REGISTRY = {
     "joke": ("apps.joke", "JokeApp"),                 # used by the fake Prank.exe virus
     "avalert": ("apps.avalert", "AvAlertApp"),        # antivirus threat alert
     "smartscreen": ("apps.smartscreen", "SmartScreenApp"),
+    "photos": ("apps.photos", "PhotosApp"),           # opens real pictures
 }
-SYSTEM_ONLY = ["installer", "errorbox", "joke", "avalert", "smartscreen"]
+SYSTEM_ONLY = ["installer", "errorbox", "joke", "avalert", "smartscreen", "photos"]
 
 PREINSTALLED = ["explorer", "browser", "settings", "antivirus", "badges"]
 DOWNLOADABLE = ["calculator", "notepad", "paint", "clock", "calendar", "music",
