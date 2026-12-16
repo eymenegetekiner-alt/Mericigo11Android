@@ -396,6 +396,11 @@ class TextInput:
             for g in self.group:
                 g.focus = False
         self.focus = True
+        from system import android
+        if android.ANDROID:
+            if android.CURRENT is not None:
+                android.CURRENT.auto_open(self)
+            return
         try:
             pygame.key.start_text_input()
         except Exception:

@@ -15,6 +15,10 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 # monitor in fullscreen. Must be set before pygame creates the window.
 os.environ.setdefault("PYGAME_FORCE_SCALE", "photo")
 os.environ.setdefault("SDL_RENDER_SCALE_QUALITY", "1")
+if hasattr(sys, "getandroidapilevel") or "ANDROID_ARGUMENT" in os.environ or "ANDROID_PRIVATE" in os.environ:
+    # phone/tablet: always blend pixels when stretching 1280x720 to the big screen
+    os.environ["PYGAME_FORCE_SCALE"] = "photo"
+    os.environ["SDL_RENDER_SCALE_QUALITY"] = "linear"
 
 import pygame  # noqa: E402
 
@@ -501,7 +505,11 @@ class Shell:
         except Exception:
             pass
         try:
-            pygame.key.start_text_input()
+            from system import android
+            if android.ANDROID:
+                pygame.key.stop_text_input()     # phone: keyboard only when typing
+            else:
+                pygame.key.start_text_input()
             pygame.key.set_repeat(400, 35)
         except Exception:
             pass
@@ -561,7 +569,7 @@ class Shell:
         from system import android
         if android.ANDROID:
             if not hasattr(self, "touch"):
-                self.touch = android.Touch()
+                self.touch = android.CURRENT or android.Touch()
                 self.touch.shell = self
             events = self.touch.filter(events)
         for ev in events:
@@ -575,6 +583,8 @@ class Shell:
                     self.toggle_fullscreen()
                     continue
             self.screen_obj.handle(ev)
+        if android.ANDROID:
+            self.touch.after_events()
         self.downloads.update(dt)
         if self.sys_crash_t > 0:
             self.sys_crash_t -= dt
@@ -612,7 +622,12 @@ class Shell:
 
     def run(self):
         while self.running:
-            dt = self.clock.tick(60) / 1000.0
+            from system import android
+            if android.ANDROID and hasattr(self, "touch"):
+                busy = bool(self.viruses.gdi) or bool(self.downloads.active())
+                dt = self.clock.tick(self.touch.fps(busy)) / 1000.0
+            else:
+                dt = self.clock.tick(60) / 1000.0
             dt = min(dt, 0.1)
             self.step(pygame.event.get(), dt)
             pygame.display.flip()
