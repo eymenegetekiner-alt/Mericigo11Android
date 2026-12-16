@@ -128,7 +128,12 @@ class Desktop:
             self.notif_open = False
             self.search.set("")
             if self.start_open:
-                self.search.focus_me()
+                from system import android
+                if android.ANDROID:
+                    # phone: no keyboard yet; it opens when the search box is tapped
+                    self.search.focus = True
+                else:
+                    self.search.focus_me()
             return
         self.close_menus()
         wins = self.wm.find_app(app_id)
