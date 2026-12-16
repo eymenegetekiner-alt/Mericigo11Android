@@ -373,7 +373,20 @@ class TerminalApp(App):
             else:
                 self.pending = (what, t)
 
+    @property
+    def focus(self):
+        """For the phone keyboard: Terminal is 'typing' while its window is in front."""
+        d = getattr(self.shell, "desktop", None)
+        try:
+            return bool(d and self.window in d.wm.windows and d.wm.focused() is self.window)
+        except Exception:
+            return False
+
     def on_event(self, ev):
+        if ev.type == pygame.MOUSEBUTTONDOWN and getattr(ev, "button", 1) == 1:
+            from system import android
+            if android.ANDROID and android.CURRENT is not None:
+                android.CURRENT.auto_open(self)
         if self.matrix is not None and ev.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN):
             self.matrix = None          # any key leaves the matrix rain
             return

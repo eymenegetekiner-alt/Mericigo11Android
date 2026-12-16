@@ -30,7 +30,16 @@ class LockerScreen:
                 self.shell.goto(target)
                 self.shell.notify(T("lk_unlocked_title"), T("lk_unlocked_body"), "v:locker")
 
+    @property
+    def focus(self):
+        """For the phone keyboard: typing while this lock screen is shown."""
+        return self.shell.screen_obj is self
+
     def handle(self, ev):
+        if ev.type == pygame.MOUSEBUTTONDOWN:
+            from system import android
+            if android.ANDROID and android.CURRENT is not None:
+                android.CURRENT.auto_open(self)
         if ev.type == pygame.TEXTINPUT:
             for ch in ev.text:
                 if ch.isdigit() and len(self.code) < 4:

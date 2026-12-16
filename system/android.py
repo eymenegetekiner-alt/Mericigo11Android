@@ -34,6 +34,7 @@ class Touch:
         self.scroll_acc = 0.0
         self.last_input = time.time()
         self._font = None
+        self.comp = ""                # Samsung/Gboard "composing" word not yet committed
 
     def auto_open(self, box):
         """A text box got focus: show the keyboard (closes again by itself)."""
@@ -57,6 +58,28 @@ class Touch:
         if events:
             self.last_input = time.time()
         for ev in events:
+            # phone keyboards send a word as "composing" text first (TEXTEDITING) and
+            # commit it later: type each letter straight away instead
+            if ev.type == pygame.TEXTEDITING:
+                new = ev.text or ""
+                p = 0
+                while p < min(len(new), len(self.comp)) and new[p] == self.comp[p]:
+                    p += 1
+                for _ in range(len(self.comp) - p):
+                    out.append(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_BACKSPACE, mod=0, unicode="\b", scancode=0))
+                if new[p:]:
+                    out.append(pygame.event.Event(pygame.TEXTINPUT, text=new[p:]))
+                self.comp = new
+                continue
+            if ev.type == pygame.TEXTINPUT and self.comp:
+                if ev.text == self.comp:          # already typed letter by letter
+                    self.comp = ""
+                    continue
+                for _ in range(len(self.comp)):
+                    out.append(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_BACKSPACE, mod=0, unicode="\b", scancode=0))
+                self.comp = ""
+            if ev.type == pygame.KEYDOWN and ev.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                self.comp = ""
             if ev.type == pygame.KEYDOWN and ev.key == getattr(pygame, "K_AC_BACK", -1):
                 out.append(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE, mod=0, unicode="\x1b", scancode=0))
                 continue
