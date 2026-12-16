@@ -23,15 +23,20 @@ jobs:
             libncurses5-dev libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev
           pip install --upgrade pip
           pip install buildozer "cython<3.0"
-      - name: Cache buildozer
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.buildozer
-            .buildozer
-          key: buildozer-${{ hashFiles('buildozer.spec') }}
+      - name: Use the Android SDK that GitHub already has
+        run: |
+          SDK="$ANDROID_SDK_ROOT"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" "build-tools;34.0.0" "platforms;android-33" "platform-tools" > /dev/null
+          # older buildozer looks for tools/bin/sdkmanager
+          mkdir -p "$SDK/tools/bin"
+          ln -sf "$SDK/cmdline-tools/latest/bin/sdkmanager" "$SDK/tools/bin/sdkmanager"
+          ls "$SDK/build-tools"
+          echo "SDK=$SDK" >> "$GITHUB_ENV"
       - name: Build APK
-        run: yes | buildozer android debug
+        run: |
+          sed -i "s|^\[buildozer\]|android.sdk_path = $SDK\nandroid.skip_update = True\n\n[buildozer]|" buildozer.spec
+          grep -n "sdk_path\|skip_update" buildozer.spec
+          yes | buildozer android debug
       - uses: actions/upload-artifact@v4
         with:
           name: Mericigo11-apk
