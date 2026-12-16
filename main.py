@@ -562,6 +562,7 @@ class Shell:
         if android.ANDROID:
             if not hasattr(self, "touch"):
                 self.touch = android.Touch()
+                self.touch.shell = self
             events = self.touch.filter(events)
         for ev in events:
             if ev.type == pygame.QUIT:

@@ -111,8 +111,9 @@ class ResetScreen:
             held = self.alt_down
             try:
                 held = held or bool(pygame.key.get_mods() & pygame.KMOD_ALT)
-                # phone: keep a finger on the screen (not on a button) for 10 s
-                if pygame.mouse.get_pressed()[0] and not any(r.collidepoint(pygame.mouse.get_pos()) for r, _ in self.hits.items):
+                # phone: the Alt button (top-right) is held
+                t = getattr(self.shell, "touch", None)
+                if t is not None and t.alt:
                     held = True
             except Exception:
                 pass
